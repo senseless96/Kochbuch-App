@@ -1,0 +1,15 @@
+services:
+  kochbuch:
+    image: ghcr.io/senseless96/kochbuch-app:latest
+    container_name: kochbuch
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    volumes:
+      - /mnt/user/appdata/kochbuch:/data
+    environment:
+      - TZ=Europe/Berlin
+      # Für den KI-Import (optional). Ohne Key funktioniert alles außer der KI-Aufbereitung.
+      - ANTHROPIC_API_KEY=
+      # Modell für den Import. Günstiger: claude-haiku-5-5
+      - CLAUDE_MODEL=claude-opus-5-5
