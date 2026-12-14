@@ -617,20 +617,82 @@ def put_rules(body: dict, user=Depends(current_user)):
 
 # =========================================================================== Einkaufsliste
 
+def _shopping_excluded(db) -> set[str]:
+    try:
+        return set(json.loads(get_setting(db, "shopping_exclude", "[]") or "[]"))
+    except ValueError:
+        return set()
+
+
+def _sources(row) -> list[dict]:
+    try:
+        return json.loads(row["sources"] or "[]")
+    except ValueError:
+        return []
+
+
 @app.get("/api/shopping")
 def get_shopping(user=Depends(current_user)):
     with get_db() as db:
         rows = db.execute("SELECT * FROM shopping_items ORDER BY checked, aisle, name COLLATE NOCASE"
                           ).fetchall()
+        excluded = _shopping_excluded(db)
     out = []
     for r in rows:
         d = dict(r)
-        d["display_amount"] = format_amount(r["amount"], r["unit"]) if (r["amount"] or r["unit"]) else ""
-        d["display_name"] = display_name(r["name"], r["amount"], r["unit"])
+        d.pop("sources", None)
+        amount, parts = r["amount"], _sources(r)
+        if parts and excluded:
+            # Rezepte, die gerade ausgefiltert sind, zählen nicht mit
+            used = [p for p in parts if p.get("d") not in excluded]
+            if not used:
+                continue
+            if len(used) < len(parts):
+                amounts = [p["a"] for p in used if p.get("a") is not None]
+                amount = round(sum(amounts), 2) if amounts else None
+                titles = []
+                for p in used:
+                    if p.get("t") and p["t"] not in titles:
+                        titles.append(p["t"])
+                d["detail"] = ", ".join(titles)
+                d["partial"] = True
+        d["amount"] = amount
+        d["display_amount"] = format_amount(amount, r["unit"]) if (amount or r["unit"]) else ""
+        d["display_name"] = display_name(r["name"], amount, r["unit"])
         out.append(d)
     order = {a: i for i, a in enumerate(AISLES)}
     out.sort(key=lambda x: (x["checked"], order.get(x["aisle"], 99), x["name"].lower()))
     return out
+
+
+@app.get("/api/shopping/recipes")
+def shopping_recipes(user=Depends(current_user)):
+    """Rezepte, aus denen die aktuelle Liste stammt, mit Filterstatus."""
+    with get_db() as db:
+        rows = db.execute("SELECT sources FROM shopping_items WHERE manual = 0").fetchall()
+        excluded = _shopping_excluded(db)
+    found: dict[str, dict] = {}
+    for r in rows:
+        for p in _sources(r):
+            if not p.get("d"):
+                continue
+            e = found.setdefault(p["d"], {"day": p["d"], "title": p.get("t", ""), "items": 0})
+            e["items"] += 1
+    out = sorted(found.values(), key=lambda e: e["day"])
+    for e in out:
+        e["excluded"] = e["day"] in excluded
+    return out
+
+
+class ExcludeIn(BaseModel):
+    days: list[str]
+
+
+@app.put("/api/shopping/exclude")
+def shopping_exclude(body: ExcludeIn, user=Depends(current_user)):
+    with get_db() as db:
+        set_setting(db, "shopping_exclude", json.dumps(sorted(set(body.days))))
+    return shopping_recipes(user)
 
 
 class FromPlanIn(BaseModel):
@@ -648,7 +710,7 @@ def shopping_from_plan(body: FromPlanIn, user=Depends(current_user)):
         pantry = {normalize_name(p) for p in
                   (get_setting(db, "pantry", "Salz, Pfeffer, Wasser") or "").split(",") if p.strip()}
         rows = db.execute(
-            f"""SELECT p.servings AS want, r.servings AS base, r.title, i.amount, i.unit, i.name, i.aisle
+            f"""SELECT p.day, p.servings AS want, r.servings AS base, r.title, i.amount, i.unit, i.name, i.aisle
                 FROM plan_days p JOIN recipes r ON r.id = p.recipe_id
                 JOIN ingredients i ON i.recipe_id = r.id
                 WHERE p.day IN ({",".join("?" * len(days))})""", days).fetchall()
@@ -661,18 +723,23 @@ def shopping_from_plan(body: FromPlanIn, user=Depends(current_user)):
             amount, unit = to_base(r["amount"] * factor if r["amount"] is not None else None, r["unit"])
             key = (key_name, unit)
             e = agg.setdefault(key, {"name": r["name"], "amount": None, "unit": unit,
-                                     "aisle": r["aisle"], "recipes": []})
+                                     "aisle": r["aisle"], "recipes": [], "parts": {}})
             if amount is not None:
                 e["amount"] = (e["amount"] or 0) + amount
             if r["title"] not in e["recipes"]:
                 e["recipes"].append(r["title"])
+            part = e["parts"].setdefault(r["day"], {"d": r["day"], "t": r["title"], "a": None})
+            if amount is not None:
+                part["a"] = round((part["a"] or 0) + amount, 2)
         ha_sync.tombstone(db, "manual = 0")
         db.execute("DELETE FROM shopping_items WHERE manual = 0")
         for e in agg.values():
-            db.execute("INSERT INTO shopping_items(name, amount, unit, aisle, detail, manual) "
-                       "VALUES(?,?,?,?,?,0)",
+            db.execute("INSERT INTO shopping_items(name, amount, unit, aisle, detail, manual, sources) "
+                       "VALUES(?,?,?,?,?,0,?)",
                        (e["name"], round(e["amount"], 2) if e["amount"] is not None else None,
-                        e["unit"], e["aisle"], ", ".join(e["recipes"])))
+                        e["unit"], e["aisle"], ", ".join(e["recipes"]),
+                        json.dumps(list(e["parts"].values()), ensure_ascii=False)))
+        set_setting(db, "shopping_exclude", "[]")
     ha_sync.trigger()
     return get_shopping(user)
 

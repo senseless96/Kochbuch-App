@@ -118,6 +118,7 @@ MIGRATIONS = [
     ("shopping_items", "synced_checked", "INTEGER"),  # Stand beim letzten Abgleich
     ("shopping_items", "synced_summary", "TEXT"),
     ("shopping_items", "ha_pending_at", "REAL"),      # an Alexa gesendet, aber noch nicht wiedergefunden
+    ("shopping_items", "sources", "TEXT"),            # JSON: Anteile pro Plantag [{d, t, a}]
 ]
 
 

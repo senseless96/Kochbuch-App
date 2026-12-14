@@ -160,6 +160,10 @@ label { display: block; font-size: .85rem; color: var(--muted); margin: 10px 0 4
 .shop-item.checked .grow { text-decoration: line-through; color: var(--muted); }
 .shop-item .amt { font-weight: 600; margin-right: 4px; }
 .shop-item .del { border: none; background: none; color: var(--muted); padding: 4px 8px; }
+.recipe-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.recipe-filter button { padding: 5px 11px; font-size: .82rem; border-radius: 99px; max-width: 100%; gap: 6px; color: var(--muted); text-decoration: line-through; }
+.recipe-filter button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+.recipe-filter button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); text-decoration: none; }
 .aisle-title { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--green); margin: 16px 0 2px; font-weight: 700; }
 
 /* Modal, Toast, Login */

@@ -700,8 +700,9 @@ async function viewShopping() {
       <button class="primary">+</button>
     </form>
     <div id="haLine" class="small muted" style="margin-bottom:4px"></div>
+    <div id="recipeFilter"></div>
     <div id="shopList"></div>`;
-  let items = [];
+  let items = [], recipes = [];
   api("/api/ha").then(st => {
     if (st.enabled && st.entity && $("#haLine"))
       $("#haLine").innerHTML = st.last_error ? `⚠️ Alexa-Abgleich: ${esc(st.last_error)}` : "🔊 Mit Alexa verbunden";
@@ -740,7 +741,29 @@ async function viewShopping() {
         ${i.detail ? `<div class="small muted">${esc(i.detail)}</div>` : ""}</div>
       <button class="del" title="Entfernen">✕</button>
     </div>`;
-  const load = async () => { items = await api("/api/shopping"); draw(); };
+  const drawFilter = () => {
+    const box = $("#recipeFilter"); if (!box) return;
+    if (recipes.length < 2) { box.innerHTML = ""; return; }
+    const off = recipes.filter(r => r.excluded).length;
+    box.innerHTML = `
+      <div class="small muted" style="margin:4px 0 6px">Einkaufen für${off ? ` · ${off} ausgeblendet` : ""}</div>
+      <div class="recipe-filter">${recipes.map(r => {
+        const wd = WEEKDAYS[(new Date(r.day + "T12:00:00").getDay() + 6) % 7];
+        return `<button class="${r.excluded ? "" : "on"}" data-day="${r.day}" title="${esc(r.title)}">
+          <b>${wd}</b><span>${esc(r.title)}</span></button>`;
+      }).join("")}</div>`;
+    $$(".recipe-filter button", box).forEach(b => b.onclick = async () => {
+      const r = recipes.find(x => x.day === b.dataset.day); r.excluded = !r.excluded; drawFilter();
+      try {
+        recipes = await api("/api/shopping/exclude", { method: "PUT", body: { days: recipes.filter(x => x.excluded).map(x => x.day) } });
+        items = await api("/api/shopping"); drawFilter(); draw();
+      } catch (e) { toast(e.message, true); }
+    });
+  };
+  const load = async () => {
+    [items, recipes] = await Promise.all([api("/api/shopping"), api("/api/shopping/recipes")]);
+    drawFilter(); draw();
+  };
   $("#addForm").onsubmit = async e => {
     e.preventDefault();
     const v = $("#newItem").value.trim(); if (!v) return;
