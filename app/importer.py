@@ -14,6 +14,7 @@ import anthropic
 import httpx
 
 from .ingredients import AISLES, CARBS, PROTEINS, guess_aisle, parse_lines
+from .net import public_stream
 
 log = logging.getLogger("kochbuch.import")
 
@@ -56,10 +57,10 @@ def _meta(page: str, prop: str) -> str:
 def fetch_website(url: str) -> dict:
     """Normale Rezeptseiten (Chefkoch, Blogs, ...) über schema.org-Daten lesen."""
     try:
-        r = httpx.get(url, timeout=20, follow_redirects=True,
-                      headers={"User-Agent": BROWSER_UA, "Accept-Language": "de-DE,de;q=0.9"})
-        r.raise_for_status()
-    except httpx.HTTPError as e:
+        with public_stream(url, {"User-Agent": BROWSER_UA, "Accept-Language": "de-DE,de;q=0.9"}) as r:
+            r.raise_for_status()
+            r.read()
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise ImportError_(f"Die Seite konnte nicht geladen werden ({e}).")
     page = r.text
     data: dict = {"source_url": str(r.url), "image_url": _meta(page, "og:image")}

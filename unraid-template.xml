@@ -17,4 +17,5 @@
   <Config Name="Anthropic API Key" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Optional: für den KI-Import von Rezepten" Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="Claude-Modell" Target="CLAUDE_MODEL" Default="claude-opus-5-5" Mode="" Description="claude-opus-5-5 (genauer) oder claude-haiku-5-5 (sehr günstig)" Type="Variable" Display="always" Required="false">claude-opus-5-5</Config>
   <Config Name="Zeitzone" Target="TZ" Default="Europe/Berlin" Mode="" Description="" Type="Variable" Display="advanced" Required="false">Europe/Berlin</Config>
+  <Config Name="IP des Reverse-Proxys" Target="FORWARDED_ALLOW_IPS" Default="" Description="Nur bei Reverse-Proxy: dessen IP-Adresse, damit die Login-Sperre je Besucher gilt" Type="Variable" Display="advanced" Required="false"></Config>
 </Container>
