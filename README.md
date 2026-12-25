@@ -178,3 +178,20 @@ Lokal starten ohne Docker:
 pip install -r requirements.txt
 DATA_DIR=./data uvicorn app.main:app --reload --port 8080
 ```
+
+## Android-App
+
+Im Ordner `android/` liegt eine kleine Android-App, die das Kochbuch ohne Browserleiste öffnet.
+Sie wird bei jeder Änderung in `android/` von GitHub Actions gebaut und als **Release** veröffentlicht
+(`Kochbuch.apk` unter *Releases*).
+
+- Beim ersten Start die Server-Adresse eingeben, z. B. `http://192.168.178.20:8085`.
+- Kamera und Galerie funktionieren beim Foto-Import und beim Rezeptbild.
+- Rezeptlinks lassen sich über **Teilen → Kochbuch** importieren.
+- Nach unten ziehen lädt die Seite neu.
+- Die App meldet sich, wenn auf GitHub eine neue Version liegt.
+
+Der Signaturschlüssel liegt nicht im Repository, sondern als GitHub-Secret
+(*Settings → Secrets and variables → Actions*): `ANDROID_KEYSTORE` (Keystore als Base64) und
+`ANDROID_KEYSTORE_PASSWORD`. Nur mit demselben Schlüssel lassen sich neue Versionen über die alte installieren.
+Den Keystore zusätzlich sicher aufbewahren (z. B. im Passwortmanager).
