@@ -139,7 +139,7 @@ function renderLogin(setup) {
       <p class="muted" style="text-align:center">${setup ? "Willkommen! Lege den ersten Benutzer (Admin) an." : "Bitte anmelden"}</p>
       <form id="loginForm">
         <label>Benutzername</label><input name="username" autocomplete="username" required autofocus>
-        <label>Passwort</label><input name="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}" required minlength="4">
+        <label>Passwort</label><input name="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}" required ${setup ? 'minlength="8"' : ""}>
         <div style="margin-top:16px"><button class="primary" style="width:100%">${setup ? "Konto anlegen" : "Anmelden"}</button></div>
       </form>
     </div>`;
@@ -263,7 +263,7 @@ async function viewRecipe(id) {
     </div>
     <div class="row" style="margin-bottom:12px">
       <button class="primary" id="toPlan">🗓️ In den Wochenplan</button>
-      ${r.source_url ? `<a class="btn" href="${esc(r.source_url)}" target="_blank" rel="noopener">🔗 Quelle</a>` : ""}
+      ${/^https?:\/\//i.test(r.source_url) ? `<a class="btn" href="${esc(r.source_url)}" target="_blank" rel="noopener">🔗 Quelle</a>` : ""}
       <button class="danger" id="del">Löschen</button>
     </div>
     <p class="small muted">${r.last_planned ? `Zuletzt im Plan: ${parseIso(r.last_planned).toLocaleDateString("de-DE")}` : "Noch nie im Wochenplan"}${r.exclude_from_plan ? " · wird beim automatischen Planen übersprungen" : ""}</p>`;
@@ -803,7 +803,7 @@ async function viewSettings() {
       <h2 style="margin-top:0">Passwort ändern</h2>
       <form id="pwForm">
         <input type="password" name="old" placeholder="Altes Passwort" required autocomplete="current-password">
-        <input type="password" name="new" placeholder="Neues Passwort" required minlength="4" style="margin-top:8px" autocomplete="new-password">
+        <input type="password" name="new" placeholder="Neues Passwort (min. 8 Zeichen)" required minlength="8" style="margin-top:8px" autocomplete="new-password">
         <button style="margin-top:8px">Ändern</button>
       </form>
     </div>
@@ -813,7 +813,7 @@ async function viewSettings() {
         <div class="grow">${esc(u.username)} ${u.is_admin ? '<span class="chip">Admin</span>' : ""}</div>
         ${isAdmin && u.id !== state.user.id ? `<button class="danger small" data-del="${u.id}">Löschen</button>` : ""}</div>`).join("")}
       ${isAdmin ? `<form id="userForm" style="margin-top:10px">
-        <div class="field-row"><input name="username" placeholder="Name" required><input name="password" type="password" placeholder="Passwort" required minlength="4"></div>
+        <div class="field-row"><input name="username" placeholder="Name" required><input name="password" type="password" placeholder="Passwort (min. 8 Zeichen)" required minlength="8"></div>
         <button style="margin-top:8px">+ Benutzer anlegen</button></form>` : ""}
     </div>
     <div class="card" id="haCard"></div>

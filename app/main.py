@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -22,6 +23,7 @@ from .db import IMAGE_DIR, get_db, get_setting, init_db, set_setting
 from .ingredients import (AISLES, CARBS, PROTEINS, display_name, display_unit, format_amount,
                           guess_aisle, normalize_name, plural, singular,
                           parse_lines, to_base)
+from .net import public_stream
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("kochbuch")
@@ -39,6 +41,14 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Kochbuch", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 # =========================================================================== Auth
@@ -87,9 +97,29 @@ def _start_session(response: Response, user_id: int) -> None:
                         samesite="lax", secure=COOKIE_SECURE)
 
 
+MIN_PASSWORD = 8          # gilt nur für neue Passwörter, bestehende bleiben gültig
+MAX_FAILS = 10
+FAIL_WINDOW = 15 * 60
+_fails: dict[str, list[float]] = {}
+
+
+def _register_attempt(ip: str) -> None:
+    """Zählt jeden Versuch vorab, damit auch parallele Anfragen begrenzt sind."""
+    now = time.time()
+    recent = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW]
+    if len(recent) >= MAX_FAILS:
+        _fails[ip] = recent
+        raise HTTPException(429, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
+    _fails[ip] = recent + [now]
+
+
 class Credentials(BaseModel):
     username: str = Field(min_length=1, max_length=40)
-    password: str = Field(min_length=4, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class NewCredentials(Credentials):
+    password: str = Field(min_length=MIN_PASSWORD, max_length=200)
 
 
 @app.get("/api/status")
@@ -106,7 +136,7 @@ def status(request: Request):
 
 
 @app.post("/api/setup")
-def setup(body: Credentials, response: Response):
+def setup(body: NewCredentials, response: Response):
     with get_db() as db:
         if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
             raise HTTPException(400, "Einrichtung ist bereits erfolgt")
@@ -118,12 +148,15 @@ def setup(body: Credentials, response: Response):
 
 
 @app.post("/api/login")
-def login(body: Credentials, response: Response):
+def login(body: Credentials, request: Request, response: Response):
+    ip = request.client.host if request.client else "?"
+    _register_attempt(ip)
     with get_db() as db:
         row = db.execute("SELECT id, password_hash FROM users WHERE username = ?",
                          (body.username.strip(),)).fetchone()
     if not row or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(401, "Benutzername oder Passwort falsch")
+    _fails.pop(ip, None)
     _start_session(response, row["id"])
     return {"ok": True}
 
@@ -140,17 +173,20 @@ def logout(request: Request, response: Response):
 
 class PasswordChange(BaseModel):
     old_password: str
-    new_password: str = Field(min_length=4, max_length=200)
+    new_password: str = Field(min_length=MIN_PASSWORD, max_length=200)
 
 
 @app.post("/api/me/password")
-def change_password(body: PasswordChange, user=Depends(current_user)):
+def change_password(body: PasswordChange, request: Request, user=Depends(current_user)):
     with get_db() as db:
         row = db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
         if not verify_password(body.old_password, row["password_hash"]):
             raise HTTPException(400, "Altes Passwort ist falsch")
         db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
                    (hash_password(body.new_password), user["id"]))
+        # alle anderen Geräte abmelden
+        db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                   (user["id"], request.cookies.get(SESSION_COOKIE)))
     return {"ok": True}
 
 
@@ -161,7 +197,7 @@ def list_users(user=Depends(current_user)):
     return [dict(r) for r in rows]
 
 
-class NewUser(Credentials):
+class NewUser(NewCredentials):
     is_admin: bool = False
 
 
@@ -222,8 +258,7 @@ class RecipeIn(BaseModel):
 
 def _download_image(url: str) -> str:
     try:
-        with httpx.stream("GET", url, timeout=20, follow_redirects=True,
-                          headers={"User-Agent": importer.BROWSER_UA}) as r:
+        with public_stream(url, {"User-Agent": importer.BROWSER_UA}) as r:
             r.raise_for_status()
             ctype = r.headers.get("content-type", "").split(";")[0]
             ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
@@ -235,7 +270,7 @@ def _download_image(url: str) -> str:
                 data += chunk
                 if len(data) > 15 * 1024 * 1024:
                     return ""
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("Bild-Download fehlgeschlagen: %s", e)
         return ""
     name = uuid.uuid4().hex + ext
@@ -249,13 +284,18 @@ def _safe_image_name(name: str) -> str:
     return name if name and os.path.exists(os.path.join(IMAGE_DIR, name)) else ""
 
 
+def _web_url(url: str) -> str:
+    url = url.strip()
+    return url if url.lower().startswith(("http://", "https://")) else ""
+
+
 def _save_recipe(db, rid: int | None, body: RecipeIn, user_id: int) -> int:
     image = _safe_image_name(body.image)
     if not image and body.image_url.startswith(("http://", "https://")):
         image = _download_image(body.image_url)
     protein = body.protein if body.protein in PROTEINS else "vegetarisch"
     carb = body.carb if body.carb in CARBS else "sonstiges"
-    vals = (body.title.strip(), body.description, body.source_url, image, body.servings,
+    vals = (body.title.strip(), body.description, _web_url(body.source_url), image, body.servings,
             body.prep_minutes, protein, carb, body.cuisine.strip(),
             ", ".join(t.strip() for t in body.tags if t.strip()), body.steps, body.notes,
             int(body.exclude_from_plan))
